@@ -8,12 +8,23 @@ This project uses the following tech stack:
 - Tailwind v4 (for styling)
 - Shadcn UI (for UI components library)
 - Lucide Icons (for icons)
-- Convex (for backend & database)
-- Convex Auth (for authentication)
+- Python expert-system backend (`environment/`, `knowledgebase/`, `harvester/`, `hangar/`, `web/`)
 - Framer Motion (for animations)
 - Three js (for 3d models)
 
-All relevant files live in the 'src' directory.
+The UI/UX shell lives in `src/app_htf`. The authoritative core, ingestion,
+agents, learning and the HTTP/WebSocket surface live in the Python packages at
+the project root (architecture ported from `E:\demo2\upgraded expert system`).
+
+## Run
+
+```bash
+python run.py --server      # http://127.0.0.1:8000 (API + built UI shell)
+python run.py --cli --ticker AAPL
+npm run dev                 # Vite dev server, proxies /api to the Python server
+```
+
+See `docs/BACKEND_EXPERT_SYSTEM.md` for modules, keys and storage.
 
 Use bun for the package manager.
 

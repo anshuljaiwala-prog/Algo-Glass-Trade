@@ -1089,3 +1089,126 @@ export interface EnvironmentTrace {
   traces: AgentDecisionTrace[]
   calibration: PredictionCalibration
 }
+
+
+// --- Intelligence agent pipeline (tracker → quant → hypothesiser → critic) ---
+
+export type TrackerSourceKey =
+  | 'options'
+  | 'market_data'
+  | 'exchange_data'
+  | 'social_media'
+  | 'wall_street'
+  | 'news'
+  | 'affiliations'
+
+export interface TrackerSourceStatus {
+  key: TrackerSourceKey
+  label: string
+  /** available = live/harvested evidence present, partial = derived/limited, unavailable = no feed configured */
+  status: 'available' | 'partial' | 'unavailable'
+  evidenceCount: number
+  summary: string
+  items: string[]
+}
+
+export interface TrackerReport {
+  symbol: string
+  requestedBy: 'quant'
+  requestedAt: number
+  sources: TrackerSourceStatus[]
+  /** compact facts the quant consumes */
+  facts: {
+    lastPrice: number | null
+    change1Pct: number | null
+    change5Pct: number | null
+    rsi14: number | null
+    volatilityPct: number | null
+    volumeZ: number | null
+    anomaly: string | null
+    sentiment: number
+    pinCount: number
+    institutionalPct: number
+    affiliationCount: number
+    optionsAvailable: boolean
+    wallStreetSignals: number
+    socialSignals: number
+  }
+}
+
+export interface QuantAnalysis {
+  symbol: string
+  generatedAt: number
+  /** -100..100, negative bearish */
+  positionScore: number
+  stance: 'bullish' | 'bearish' | 'neutral'
+  confidence: number
+  /** key quantified factors */
+  factors: { name: string; value: number; weight: number; contribution: number; note: string }[]
+  summary: string
+  tracker: TrackerReport
+}
+
+export interface Hypothesis {
+  id: string
+  symbol: string
+  /** when the hypothesis was formed (must be before the target tick) */
+  madeAt: number
+  /** the bar time/index this hypothesis targets (next live tick) */
+  targetBarTime: number | null
+  basisBarTime: number | null
+  basisPrice: number | null
+  direction: 'up' | 'down' | 'flat'
+  /** expected move in percent, signed by direction */
+  expectedMovePct: number
+  confidence: number
+  rationale: string
+  quantScore: number
+  status: 'pending' | 'resolved'
+  resolvedAt?: number
+  actualMovePct?: number
+  actualPrice?: number
+  correctDirection?: boolean
+  magnitudeErrorPct?: number
+  criticNote?: string
+}
+
+export interface CriticCalibration {
+  samples: number
+  correct: number
+  directionAccuracy: number | null
+  maePct: number | null
+  biasPct: number
+  scale: number
+  brier: number | null
+  history: { at: number; correct: boolean; errorPct: number; predicted: number; actual: number }[]
+}
+
+export interface CriticReview {
+  hypothesisId: string
+  symbol: string
+  at: number
+  correctDirection: boolean
+  actualMovePct: number
+  expectedMovePct: number
+  magnitudeErrorPct: number
+  note: string
+  calibration: CriticCalibration
+}
+
+export interface AgentPipelineSymbolState {
+  symbol: string
+  tracker: TrackerReport | null
+  quant: QuantAnalysis | null
+  pendingHypothesis: Hypothesis | null
+  lastResolved: Hypothesis | null
+  recentHypotheses: Hypothesis[]
+  critic: CriticCalibration
+}
+
+export interface AgentPipelineState {
+  updatedAt: number
+  symbols: Record<string, AgentPipelineSymbolState>
+  /** global critic calibration across symbols */
+  globalCritic: CriticCalibration
+}

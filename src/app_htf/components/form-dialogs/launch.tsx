@@ -36,6 +36,7 @@ export function LaunchWizard({
   const [mode, setMode] = useState<'paper' | 'live'>('paper')
   const [venueIds, setVenueIds] = useState<string[]>([])
   const [params, setParams] = useState<Record<string, ParamValue>>({})
+  const [factoryEnabled, setFactoryEnabled] = useState(true)
 
   // Uploaded rules strategy: resolve its detail through the id, and present
   // the same Strategy shape the catalog cards use.
@@ -63,6 +64,7 @@ export function LaunchWizard({
     setVenueIds(connections?.items[0] ? [connections.items[0].id] : [])
     setCapital('10000')
     setRiskPct('25')
+    setFactoryEnabled(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, catalogKey, connectionIds, strategy?.key ?? null])
 
@@ -122,6 +124,7 @@ export function LaunchWizard({
         params,
         capital: capitalValue,
         riskPct: riskValue,
+        factoryEnabled,
         mode,
         connectionId: venueIds[0] ?? null,
         venueIds: mode === 'live' ? venueIds : venueIds.slice(0, 1),
@@ -269,6 +272,21 @@ export function LaunchWizard({
                   </FieldSelect>
                 )}
               </Field>
+            </div>
+            <div className="flex items-start gap-2 rounded-control border border-line bg-bg px-3 py-2">
+              <input
+                id="factory-enabled"
+                type="checkbox"
+                className="mt-0.5 accent-accent"
+                checked={factoryEnabled}
+                onChange={(e) => setFactoryEnabled(e.target.checked)}
+              />
+              <label htmlFor="factory-enabled" className="min-w-0 cursor-pointer">
+                <span className="block text-[13px] font-medium">Dynamic agent factory</span>
+                <span className="block text-[11.5px] text-faint">
+                  Optional: let the CRITIC spawn regime specialists (crash guard, liquidity watcher, …) as the tape changes.
+                </span>
+              </label>
             </div>
             {liveWithoutConnection && (
               <p className="flex items-start gap-1.5 rounded-[10px] bg-danger-soft px-3 py-2 text-[12.5px] text-danger">

@@ -8,7 +8,7 @@ import { AreaChart, BarChart, CandleChart, ChartNote, DrawdownChart, Sparkline }
 import { PatternScan } from '../components/PatternScan'
 import { RangeBar, riskTier } from '../components/controls'
 import { Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, Input, Live, Skeleton, useToast, type DataColumn } from '../components/ui'
-import { adjustFunding, ApiError, controlBot, deleteBot, fetchMarketHistory, patchBot, useApiMutation, useBot, useBotAccuracy } from '../lib/api'
+import { adjustFunding, ApiError, controlBot, deleteBot, fetchMarketHistory, patchBot, spawnAgent, useApiMutation, useBot, useBotAccuracy } from '../lib/api'
 import { cx } from '../lib/cx'
 import { money, elapsed, plural, relativeTime, shortDate } from '../lib/format'
 import { convert, unconvert, useCurrency } from '../lib/prefs'
@@ -194,6 +194,8 @@ export function BotDetail() {
           mid-flight — what the engine may risk per entry, and how much of
           the operator's money the bot holds. */}
       <OperatorControls botId={id!} bot={bot} />
+
+      <TeamCard bot={bot} agents={data.agents ?? []} critic={data.critic ?? {}} />
 
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
@@ -509,6 +511,90 @@ function OperatorControls({ botId, bot }: { botId: string; bot: Bot }) {
           </div>
         </div>
       </div>
+    </Card>
+  )
+}
+
+/** The bot's agent team + learned experience. The CRITIC hires specialists
+ * when its reads miss; the BANKER risk manipulator calibrates this bot's risk
+ * from the outcomes of its live and backtested trades. */
+function TeamCard({ bot, agents, critic }: { bot: any; agents: any[]; critic: any }) {
+  const toast = useToast()
+  const spawn = useApiMutation(() => spawnAgent({ symbol: bot.symbols[0], force: true }), ['bot', 'bots', 'agents-factory'], {
+    onSuccess: (result: any) =>
+      toast(result?.spawned ? `${result.spawned.name} joined the team` : result?.reason ?? 'No specialist available'),
+  })
+  const exp = bot.experience ?? {}
+  const calibration = bot.riskCalibration ?? null
+  const winRate = exp.winRate === null || exp.winRate === undefined ? null : Number(exp.winRate) * 100
+  const factoryOn = bot.factoryEnabled !== false
+
+  return (
+    <Card className="mt-3 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[14px] font-semibold">Agent team &amp; experience</h2>
+          <p className="mt-0.5 text-[12px] text-faint">
+            The CRITIC hires specialists when its reads miss; experience grows with every live or backtested trade.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge tone={factoryOn ? 'info' : 'neutral'}>{factoryOn ? 'factory on' : 'factory off'}</Badge>
+          <Button size="sm" loading={spawn.isPending} disabled={!factoryOn} onClick={() => spawn.mutate(undefined)}>
+            Spawn specialist
+          </Button>
+        </div>
+      </div>
+
+      <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { label: 'Target risk', value: calibration ? `${calibration.targetPct}%` : `${bot.riskPct}%` },
+          {
+            label: 'Calibrated risk',
+            value: calibration ? `${calibration.calibratedPct}% ×${calibration.multiplier}` : '—',
+          },
+          { label: 'Bot trades', value: `${exp.trades ?? 0}${exp.runs ? ` · ${exp.runs} runs` : ''}` },
+          { label: 'Learning win rate', value: winRate === null ? '—' : `${winRate.toFixed(0)}%` },
+        ].map((tile) => (
+          <div key={tile.label} className="rounded-tile bg-bg px-3 py-2">
+            <dt className="text-[11.5px] text-faint">{tile.label}</dt>
+            <dd className="t-num text-[14px] font-semibold">{tile.value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="mt-4 grid gap-2">
+        {agents.length === 0 ? (
+          <p className="text-[12.5px] text-muted">
+            {factoryOn
+              ? 'No specialists yet — the CRITIC spawns one when a regime needs cover.'
+              : 'The factory is off for this bot, so no specialists are attached.'}
+          </p>
+        ) : (
+          agents.map((agent: any) => (
+            <div key={agent.id ?? agent.template} className="flex flex-wrap items-center gap-2 rounded-tile border border-line px-3 py-2">
+              <span className="text-[13px] font-medium">{agent.name}</span>
+              <Badge tone={agent.source === 'critic' ? 'accent' : 'info'}>{agent.regime}</Badge>
+              <span className="text-[11.5px] text-faint">
+                bias {Number(agent.bias ?? 0).toFixed(2)} · conf {(Number(agent.confidence ?? 0) * 100).toFixed(0)}%
+              </span>
+              {Array.isArray(agent.matchedRules) && agent.matchedRules.length > 0 && (
+                <span className="text-[11.5px] text-muted">{agent.matchedRules.join(' · ')}</span>
+              )}
+              {agent.source === 'critic' && <span className="ml-auto text-[11px] text-faint">hired by CRITIC</span>}
+            </div>
+          ))
+        )}
+      </div>
+
+      {Number(critic?.samples ?? 0) > 0 && (
+        <p className="mt-3 text-[11.5px] text-faint">
+          CRITIC resolved {critic.samples} hypotheses · direction accuracy{' '}
+          {critic.directionAccuracy === null || critic.directionAccuracy === undefined
+            ? '—'
+            : `${(Number(critic.directionAccuracy) * 100).toFixed(1)}%`}
+        </p>
+      )}
     </Card>
   )
 }

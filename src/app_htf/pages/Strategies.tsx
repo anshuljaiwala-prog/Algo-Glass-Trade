@@ -79,7 +79,7 @@ export function Strategies() {
             <section className="mt-6">
               <div className="mb-3 flex items-baseline justify-between">
                 <h2 className="text-[14px] font-semibold">Uploaded strategies (rules DSL · durable)</h2>
-                <span className="text-[12px] text-faint">stored in D1 with version history — backtest with historical data before launching</span>
+                <span className="text-[12px] text-faint">stored in the app database with version history — backtest with historical data before launching</span>
               </div>
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {customList.map((entry) => (
@@ -164,7 +164,7 @@ export function Strategies() {
         onConfirm={() => removing && remove.mutate(removing)}
         loading={remove.isPending}
         title="Discard this uploaded strategy?"
-        description="Every stored version of this strategy is removed from D1. Bots already launched with it keep running with their own copy of the rules."
+        description="This uploaded strategy is removed from the app database. Bots already launched with it keep running with their own copy of the rules."
       />
     </div>
   )

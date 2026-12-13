@@ -29,8 +29,8 @@ export function customStrategyView(id: string, detail: { strategy: CustomStrateg
   return {
     key: `custom:${id}`,
     name: detail.strategy.name,
-    summary: `Uploaded rules · ${detail.strategy.rules} conditions · in-memory`,
-    description: 'Direct JSON-payload upload held in worker memory (a restart clears it — re-upload to restore). Entry rules open a position, exit rules or stop/target close it, on standard indicators over the simulated feed.',
+    summary: `Uploaded rules · ${detail.strategy.rules} conditions · v${detail.strategy.version}`,
+    description: 'JSON-payload rules stored in the app database, so they survive reloads. Entry rules open a position, exit rules or stop/target close it, on standard indicators over the stored historic bars.',
     risk: 'medium',
     tags: ['uploaded', 'rules DSL', `lookback ${detail.strategy.lookback}`],
     timeframes: TIMEFRAMES.map((tf) => tf.key),

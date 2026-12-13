@@ -17,6 +17,7 @@ import {
   useApiMutation,
   useBots,
   useConnections,
+  useEnvironment,
   useHarvesterConfig,
   useInstrumentMaster,
 } from '../lib/api'
@@ -39,6 +40,8 @@ function Toggle({ label, checked, onChange }: any) {
 export function Connections() {
   const { data, isLoading } = useConnections()
   const { data: botList } = useBots()
+  const environment = useEnvironment()
+  const harvesterErrors: string[] = environment.data?.connected?.errors ?? []
   const toast = useToast()
   const [composing, setComposing] = useState(false)
   const [editing, setEditing] = useState<Connection | null>(null)
@@ -124,6 +127,20 @@ export function Connections() {
           </>
         }
       />
+
+      {harvesterErrors.length > 0 && (
+        <div className="mt-4 rounded-card border border-danger/40 bg-danger-soft px-4 py-3">
+          <p className="text-[13px] font-medium text-danger">Harvester connection errors</p>
+          <ul className="mt-1 list-disc pl-5 text-[12.5px] text-danger">
+            {harvesterErrors.slice(-4).map((error, index) => (
+              <li key={`${error}-${index}`}>{error}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[12px] text-danger">
+            Fix the provider keys or endpoints below, then Save &amp; push config and Start harvester.
+          </p>
+        </div>
+      )}
 
       <div className="mt-5 grid gap-3 sm:grid-cols-4">
         {[{ label: 'Connections', value: String(items.length) }, { label: 'Live default', value: String(liveCount) }, { label: 'With bots attached', value: String(items.filter((c) => (botsUsing.get(c.id) ?? 0) > 0).length) }, { label: 'Watchlist', value: String(cfg?.symbols?.length ?? 3) }].map((tile) => (

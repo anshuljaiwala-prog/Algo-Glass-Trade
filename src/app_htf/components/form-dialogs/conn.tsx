@@ -35,7 +35,7 @@ export function ConnectionForm({ open, onClose, connection = null }: { open: boo
         environment: connection.environment ?? 'production',
       })
     } else {
-      setForm({ name: '', exchange: catalog?.exchanges[1] ?? 'Alpaca', apiKey: '', apiSecret: '', mode: 'paper', environment: 'production' })
+      setForm({ name: '', exchange: catalog?.exchanges?.[1] ?? 'Alpaca', apiKey: '', apiSecret: '', mode: 'paper', environment: 'production' })
     }
   }, [open, connection, catalog])
 
@@ -76,7 +76,7 @@ export function ConnectionForm({ open, onClose, connection = null }: { open: boo
           </Field>
           <Field label="Exchange">
             <FieldSelect value={form.exchange} onChange={(e) => setForm({ ...form, exchange: e.target.value })}>
-              {(catalog?.exchanges ?? ['Alpaca']).map((exchange) => (
+              {(catalog?.exchanges ?? ['Alpaca']).map((exchange: string) => (
                 <option key={exchange} value={exchange}>
                   {exchange}
                 </option>

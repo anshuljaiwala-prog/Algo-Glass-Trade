@@ -1,13 +1,69 @@
 // @ts-nocheck
-import { Database, HardDriveDownload, KeyRound, Palette, ShieldCheck, Trash2 } from 'lucide-react'
+import { Database, HardDriveDownload, KeyRound, Palette, Puzzle, ShieldCheck, Trash2, Upload } from 'lucide-react'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Avatar, Badge, Button, Checkbox, ConfirmDialog, Field, Input, PageHeader, useToast, DataTable, type DataColumn } from '../components/ui'
 import { analyticsConfigured, setAnalyticsConsent, useAnalyticsConsent } from '../lib/analytics'
-import { api, useApiMutation, useBots, useConnections, useMe } from '../lib/api'
+import { api, uploadConnector, useApiMutation, useBots, useConnections, useExtensions, useMe } from '../lib/api'
 
 type Row = { label: string; ok: boolean; detail: string }
+
+/** Custom connector uploads (JSON). Tools are uploaded from the Toolbox page.
+ * Connector uploads are also registered as routing connections server-side. */
+function ExtensionsSection() {
+  const toast = useToast()
+  const { data } = useExtensions()
+  const connectorInput = useRef<HTMLInputElement>(null)
+  const connector = useApiMutation((file: File) => uploadConnector(file), ['extensions', 'connections'], {
+    onSuccess: (result: any) =>
+      toast(`Connector registered${result?.connection ? ` — ${result.connection.name}` : ` — ${result.filename}`}`),
+  })
+  const uploaded: any[] = (data?.items ?? []).filter((row: any) => row.kind === 'tool' || row.kind === 'connector')
+
+  return (
+    <section className="mt-8">
+      <h2 className="text-[14px] font-semibold">Extensions</h2>
+      <p className="mt-1 text-[12.5px] text-muted">
+        Upload a connector spec. Connector uploads also appear on the Connections page as a routing account. Custom tools are uploaded
+        from the <a className="text-accent underline-offset-2 hover:underline" href="/toolbox">Toolbox</a> page.
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="rounded-card border border-line p-4">
+          <div className="flex items-center gap-2 font-medium"><Puzzle className="size-4" />Connector</div>
+          <p className="mt-1 text-[12px] text-faint">A JSON spec with name, exchange, type and transport becomes a saved connection.</p>
+          <input
+            ref={connectorInput}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) connector.mutate(file)
+              e.target.value = ''
+            }}
+          />
+          <Button className="mt-3" loading={connector.isPending} onClick={() => connectorInput.current?.click()}>
+            <Upload className="size-4" />
+            Upload connector
+          </Button>
+          {connector.error && <p className="mt-2 text-[12.5px] text-danger">{connector.error.message}</p>}
+        </div>
+      </div>
+      {uploaded.length > 0 && (
+        <ul className="mt-3 divide-y divide-line rounded-card border border-line">
+          {uploaded.map((row: any) => (
+            <li key={row.id} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
+              <Badge tone={row.kind === 'connector' ? 'info' : 'accent'}>{row.kind}</Badge>
+              <span className="min-w-0 flex-1 truncate">{row.name}</span>
+              <span className="text-[11.5px] text-faint">{row.active ? 'active' : 'inactive'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 export function Settings() {
   const { data: me } = useMe()
@@ -128,6 +184,8 @@ export function Settings() {
           Display preferences (currency, dark/light theme) live on the sidebar, below the navigation.
         </p>
       </section>
+
+      <ExtensionsSection />
 
       {/* Privacy --------------------------------------------------------------------- */}
       <section className="mt-8">

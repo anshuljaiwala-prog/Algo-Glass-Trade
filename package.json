@@ -9,9 +9,11 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "preview": "vite preview",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "proxy": "node proxy/local-proxy.mjs"
+    "test": "npm run test:backend",
+    "proxy": "node proxy/local-proxy.mjs",
+    "backend": "python run.py --server",
+    "backend:reload": "python run.py --server --reload",
+    "test:backend": "python test_system.py"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

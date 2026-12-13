@@ -1,5 +1,14 @@
 import { openDb, put, getAll, getByKey, putMany } from './idb'
-import type { LearnedWeights } from '../core/inference'
+
+/** Learned calibration weights mirrored from the Python core. */
+export interface LearnedWeights {
+  ownership: number
+  anomaly: number
+  news: number
+  move: number
+  samples: number
+  brierSum: number
+}
 
 export interface HarvesterConfig {
   proxyBaseUrl: string
@@ -20,6 +29,8 @@ export interface AppStateRecord {
   plans: any[]
   bookOverrides: Record<string, string>
   backtests: any[]
+  customStrategies: any[]
+  agentPipeline?: any
 }
 
 export interface HistoricBar { symbol: string; tf: string; t: number; o: number; h: number; l: number; c: number; v: number; source: string }
@@ -79,9 +90,11 @@ export async function loadAppState(): Promise<AppStateRecord> {
       bookOverrides: (existing as any).bookOverrides && typeof (existing as any).bookOverrides === 'object' ? (existing as any).bookOverrides : {},
       weights: existing.weights && typeof existing.weights === 'object' ? existing.weights : {},
       backtests: Array.isArray((existing as any).backtests) ? (existing as any).backtests : [],
+      customStrategies: Array.isArray((existing as any).customStrategies) ? (existing as any).customStrategies : [],
+      agentPipeline: (existing as any).agentPipeline && typeof (existing as any).agentPipeline === 'object' ? (existing as any).agentPipeline : null,
     }
   }
-  const init: AppStateRecord = { id: 'main', harvester: defaultHarvesterConfig, weights: {}, bots: [], toolbox: {}, plans: [], bookOverrides: {}, backtests: [] }
+  const init: AppStateRecord = { id: 'main', harvester: defaultHarvesterConfig, weights: {}, bots: [], toolbox: {}, plans: [], bookOverrides: {}, backtests: [], customStrategies: [], agentPipeline: null }
   await put(db, 'state', init)
   return init
 }

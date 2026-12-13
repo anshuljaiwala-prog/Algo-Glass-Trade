@@ -188,7 +188,7 @@ export function BacktestDialog({
                 </option>
               ))}
               {customList.length > 0 && (
-                <optgroup label="Uploaded rules strategies (in-memory)">
+                <optgroup label="Uploaded rules strategies">
                   {customList.map((entry) => (
                     <option key={entry.id} value={`custom:${entry.id}`}>
                       {entry.name} · {entry.rules} rules · lookback {entry.lookback}

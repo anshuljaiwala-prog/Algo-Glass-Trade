@@ -1,3 +1,7 @@
+> **Superseded:** ingestion and provider keys now live in the Python backend
+> (`harvester/`, `environment/`). See `docs/BACKEND_EXPERT_SYSTEM.md`. The Node
+> proxy is no longer on the request path.
+
 # Local Dev Proxy Contract (HTF Bots Environment)
 
 The browser app never calls market/news/company providers directly. Configure a local/dev proxy and point the app to it (Connections / Environment → Harvester config). Keys are stored/used by the proxy; the app stores connection config in the **app-functioning IndexedDB** (`htf-app-db`).

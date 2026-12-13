@@ -1,21 +1,20 @@
 // @ts-nocheck
-import { Bot, Check, FlaskConical, Globe, GraduationCap, LayoutGrid, Menu as MenuIcon, Moon, Plug, Search, Settings, Sun, Wallet, X } from 'lucide-react'
+import { Bot, Check, GraduationCap, LayoutGrid, Menu as MenuIcon, Moon, Plug, Search, Settings, Sun, Wallet, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 
-import { useMe } from '../lib/api'
+import { useEnvironment, useMe } from '../lib/api'
 import { cx } from '../lib/cx'
 import { CURRENCIES, setCurrency, setTheme, useCurrency, useTheme } from '../lib/prefs'
 import { CommandPalette } from './CommandPalette'
-import { Avatar } from './ui'
+import { Avatar, Button, Dialog } from './ui'
 
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutGrid, end: true },
   { to: '/bots', label: 'Bots', icon: Bot },
-  { to: '/strategies', label: 'Strategies', icon: FlaskConical },
+  { to: '/toolbox', label: 'Toolbox', icon: Wrench },
   { to: '/training', label: 'Training', icon: GraduationCap },
   { to: '/portfolio', label: 'Portfolio', icon: Wallet },
-  { to: '/environment', label: 'Environment', icon: Globe },
   { to: '/connections', label: 'Connections', icon: Plug },
 ]
 
@@ -214,6 +213,52 @@ export function Shell() {
       </main>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <HarvesterAlert />
     </div>
+  )
+}
+
+/** Global harvester guard: when a provider rejects the harvester, a popup
+ * explains the failure and routes the operator to the Connections page, where
+ * the keys and endpoints live. Once dismissed, the same failure stays quiet. */
+function HarvesterAlert() {
+  const navigate = useNavigate()
+  const { data } = useEnvironment()
+  const errors: string[] = data?.connected?.errors ?? []
+  const signature = errors.join('|')
+  const [seen, setSeen] = useState('')
+  const open = errors.length > 0 && signature !== seen
+  const dismiss = () => setSeen(signature)
+
+  return (
+    <Dialog
+      open={open}
+      onClose={dismiss}
+      width={560}
+      title="Harvester connection error"
+      description="A data provider rejected the harvester. Check its keys and endpoints, then start it again."
+      footer={
+        <>
+          <Button onClick={dismiss}>Dismiss</Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              dismiss()
+              navigate('/connections')
+            }}
+          >
+            Open Connections
+          </Button>
+        </>
+      }
+    >
+      <ul className="grid gap-2 text-[13px] text-muted">
+        {errors.slice(-4).map((error, index) => (
+          <li key={`${error}-${index}`} className="rounded-control border border-line bg-bg px-3 py-2">
+            {error}
+          </li>
+        ))}
+      </ul>
+    </Dialog>
   )
 }
