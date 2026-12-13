@@ -136,6 +136,25 @@ html[data-theme='dark'] {
   }
 }
 
+/* Rolling price tape under the HTF sign. The list is rendered twice, so a
+   -50% translate loops without a visible jump. Hovering pauses it. */
+@keyframes ticker-roll {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-50%);
+  }
+}
+
+.ticker-roll {
+  animation: ticker-roll 26s linear infinite;
+}
+
+.ticker-tape:hover .ticker-roll {
+  animation-play-state: paused;
+}
+
 @utility scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;

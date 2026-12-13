@@ -114,13 +114,29 @@ def catalog(folder: Optional[str] = None) -> List[Dict[str, Any]]:
     return out
 
 
-def invoke(key: str, context: Dict[str, Any], folder: Optional[str] = None) -> Any:
-    """Call an uploaded module's `run(context)` and return its JSON-safe result."""
+def path_for(key: str, folder: Optional[str] = None) -> str:
+    """Resolve a tool key to its module path, rejecting path escapes."""
     directory = folder or upload_dir()
     stem = key[len(TOOL_PREFIX):] if key.startswith(TOOL_PREFIX) else key
     if not stem or os.path.basename(stem) != stem or stem in (".", ".."):
         raise ToolError(f"unknown tool {key}")
-    path = os.path.join(directory, f"{stem}.py")
+    return os.path.join(directory, f"{stem}.py")
+
+
+def remove(key: str, folder: Optional[str] = None) -> str:
+    """Delete an uploaded tool module file and return its filename."""
+    path = path_for(key, folder)
+    if not os.path.isfile(path):
+        raise ToolError(f"tool module {os.path.basename(path)} is not registered")
+    os.remove(path)
+    _CACHE.pop(path, None)
+    return os.path.basename(path)
+
+
+def invoke(key: str, context: Dict[str, Any], folder: Optional[str] = None) -> Any:
+    """Call an uploaded module's `run(context)` and return its JSON-safe result."""
+    path = path_for(key, folder)
+    stem = key[len(TOOL_PREFIX):] if key.startswith(TOOL_PREFIX) else key
     if not os.path.isfile(path):
         raise ToolError(f"tool module {stem}.py is not registered")
     run = _load(path)["run"]

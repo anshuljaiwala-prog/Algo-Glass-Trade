@@ -169,6 +169,10 @@ export const uploadTool = (url: string) =>
 export const uploadConnector = (file: File) => uploadFile('/upload/connector', file)
 export const invokeTool = (key: string, input?: any) =>
   apiFetch<any>(`/tools/${encodeURIComponent(key)}/invoke`, { method: 'POST', json: input || {} })
+export const deleteTool = async (key: string) => {
+  await apiFetch<any>(`/tools/${encodeURIComponent(key)}`, { method: 'DELETE' })
+  return { ok: true }
+}
 
 export const useToolbox = () => {
   const live = useLiveVersion()
@@ -179,6 +183,7 @@ export const useToolbox = () => {
       return {
         items: data?.items ?? [], bookCoverage: data?.bookCoverage ?? 0,
         tools: data?.tools ?? [], uploaded: data?.uploaded ?? [], strategies: data?.strategies ?? [],
+        connectors: data?.connectors ?? [],
       }
     },
   })
@@ -285,6 +290,22 @@ export const usePaperBook = () => {
   const live = useLiveVersion()
   return useQuery({ queryKey: ['paper-book', live], queryFn: async () => await apiFetch<any>('/paper-book'), refetchInterval: 5000 })
 }
+
+export const useMarket = () => {
+  const live = useLiveVersion()
+  return useQuery({
+    queryKey: ['market', live],
+    queryFn: async () => await apiFetch<any>('/market'),
+    refetchInterval: 5000,
+  })
+}
+
+export const useMarketSeries = (symbol?: string) => useQuery({
+  queryKey: ['market-series', symbol],
+  queryFn: async () => (await apiFetch<any>(`/bars?symbol=${encodeURIComponent(symbol || '')}`))?.items ?? [],
+  enabled: Boolean(symbol),
+  refetchInterval: 5000,
+})
 
 export const usePortfolio = () => {
   const live = useLiveVersion()

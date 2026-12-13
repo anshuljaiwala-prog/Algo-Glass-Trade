@@ -153,12 +153,17 @@ export function Connections() {
 
       <Card className="mt-4 p-4">
         <div className="mb-3 flex items-center gap-2 font-medium"><Server className="size-4" />Harvester proxy configuration (real data, no mocks)</div>
-        <p className="mb-4 text-[13px] text-muted">Browser talks only to your local/dev proxy. Set endpoints and upload/set provider keys here; the app pushes them to <code className="rounded bg-bg px-1">POST /proxy/config</code> so keys stay in the proxy. Configure Alpaca (US equities IEX WS + history), Finnhub (news REST polling), and SEC EDGAR/company info. See <code className="rounded bg-bg px-1">docs/LOCAL_PROXY.md</code> for the contract.</p>
+        <p className="mb-4 text-[13px] text-muted">Browser talks only to your local/dev proxy. Set endpoints and upload/set provider keys here; the app pushes them to <code className="rounded bg-bg px-1">POST /proxy/config</code> so keys stay in the proxy. Configure Alpaca (US equities IEX WS + history), Finnhub (manual news refresh), and SEC EDGAR/company info. See <code className="rounded bg-bg px-1">docs/LOCAL_PROXY.md</code> for the contract.</p>
         {!cfg ? <Skeleton className="h-32" /> : (
           <div className="grid gap-4">
             <div className="grid gap-3 md:grid-cols-3">
               <TextField label="Proxy base URL" value={cfg.proxyBaseUrl} onChange={(v: string) => setCfg({ ...cfg, proxyBaseUrl: v })} placeholder="http://localhost:8787" hint="Local/dev proxy origin" />
               <TextField label="Watchlist symbols (comma-separated)" value={(cfg.symbols || []).join(', ')} onChange={(v: string) => setCfg({ ...cfg, symbols: v.split(',').map(s=>s.trim().toUpperCase()).filter(Boolean) })} placeholder="AAPL, MSFT, NVDA" />
+              {(cfg.alpaca?.feed || 'iex') === 'iex' && (cfg.symbols?.length ?? 0) > 30 && (
+                <p className="-mt-1 text-[12px] text-warning">
+                  Alpaca Basic allows 30 symbols per stream on the iex feed. Only the first 30 get live bars. Every US exchange needs the sip feed (Algo Trader Plus).
+                </p>
+              )}
               <TextField label="Timeframe" value={cfg.timeframe} onChange={(v: string) => setCfg({ ...cfg, timeframe: v })} placeholder="1m" />
             </div>
 
@@ -175,7 +180,7 @@ export function Connections() {
             </div>
 
             <div className="rounded-card border border-line p-3">
-              <div className="mb-2 flex items-center gap-2 font-medium"><KeyRound className="size-4" />Finnhub (news REST polling)</div>
+              <div className="mb-2 flex items-center gap-2 font-medium"><KeyRound className="size-4" />Finnhub (manual news refresh)</div>
               <div className="mb-2"><Toggle label="Enabled" checked={cfg.finnhub?.enabled} onChange={(v:boolean)=>setCfg({...cfg, finnhub:{...cfg.finnhub, enabled:v}})} /></div>
               <div className="grid gap-3 md:grid-cols-3">
                 <TextField label="News path" value={cfg.finnhub?.newsPath} onChange={(v:string)=>setCfg({...cfg, finnhub:{...cfg.finnhub, newsPath:v}})} placeholder="/proxy/finnhub/news" />

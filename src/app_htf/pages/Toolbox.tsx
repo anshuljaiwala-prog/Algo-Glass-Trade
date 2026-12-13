@@ -1,10 +1,12 @@
 // @ts-nocheck
-import { Github, Play, Plus, Wrench, Trash2 } from 'lucide-react'
+import { Github, Play, Plus, Wrench, Cable, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 
-import { Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Dialog, EmptyState, Field, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
 import { ParamFields, paramDefaults } from '../components/form-fields'
-import { assignPlan, createPlan, deletePlan, invokeTool, uploadTool, useApiMutation, useBook, useStrategies, useToolbox } from '../lib/api'
+import { assignPlan, createPlan, deletePlan, deleteTool, invokeTool, uploadTool, useApiMutation, useBook, useStrategies, useToolbox } from '../lib/api'
+import { fileSize, relativeTime, shortDate } from '../lib/format'
 import { PATTERN_REGIMES, TIMEFRAMES } from '../../shared_htf/types'
 import type { ParamValue, PatternRegime, Playbook, Strategy } from '../../shared_htf/types'
 
@@ -87,143 +89,282 @@ export function ToolboxPanel() {
   )
 }
 
-/** The Toolbox page: custom tool modules uploaded straight from a GitHub
- * file, plus the tools the toolbox already ships with. */
+/** The Toolbox page: three URL-synced tabs — built-in tools, uploaded
+ * modules, and the connectors feeding the store. */
 export function ToolboxPage() {
   const { data, isLoading } = useToolbox()
   const toast = useToast()
+  const [params, setParams] = useSearchParams()
   const [url, setUrl] = useState('')
   const [ran, setRan] = useState<{ key: string; result: any } | null>(null)
+  const [deletingKey, setDeletingKey] = useState<string | null>(null)
+
+  const tabParam = params.get('tab')
+  const tab = tabParam === 'uploaded' || tabParam === 'connectors' ? tabParam : 'builtin'
+  const setTab = (next: string) => setParams(next === 'builtin' ? {} : { tab: next }, { preventScrollReset: true })
 
   const upload = useApiMutation((link: string) => uploadTool(link), ['extensions', 'toolbox'], {
     onSuccess: (result: any) => {
       toast(`Tool registered from GitHub — ${result.filename}`)
       setUrl('')
+      setTab('uploaded')
     },
   })
-  // Run executes the module through the toolbox against stored bars — the same
-  // path the API exposes, so a listed tool is a tool that actually works.
   const run = useApiMutation((key: string) => invokeTool(key, {}), [], {
     onSuccess: (result: any, key: string) => setRan({ key, result }),
   })
+  const removeTool = useApiMutation((key: string) => deleteTool(key), ['extensions', 'toolbox'], {
+    onSuccess: (_result: any, key: string) => {
+      toast(`Uploaded tool removed — ${key}`)
+      setDeletingKey(null)
+      if (ran?.key === key) setRan(null)
+    },
+  })
 
+  const tools: any[] = data?.tools ?? []
+  const builtin: any[] = tools.filter((tool: any) => tool.source === 'builtin')
   const uploaded: any[] = data?.uploaded ?? []
-  const builtin: any[] = (data?.tools ?? []).filter((tool: any) => tool.source !== 'upload')
+  const connectors: any[] = data?.connectors ?? []
   const ready = /^https:\/\/((raw|gist)\.githubusercontent\.com|(www\.)?github\.com)\//.test(url.trim())
+  const deletingRow = deletingKey ? uploaded.find((row: any) => row.key === deletingKey) : null
+
+  const runResult = ran && (
+    <div className="mt-3 rounded-card border border-line p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12.5px] font-medium">
+          {ran.key} · {ran.result?.symbol ?? 'unknown symbol'} · {ran.result?.bars ?? 0} bars
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => setRan(null)}>
+          Clear
+        </Button>
+      </div>
+      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted">
+        {JSON.stringify(ran.result?.result ?? ran.result, null, 2)}
+      </pre>
+    </div>
+  )
 
   return (
     <div className="mx-auto max-w-[1200px] p-5 sm:p-8">
       <PageHeader
         title="Toolbox"
-        subtitle="Upload a tool module from GitHub, then run it against the harvester's stored bars. Tools extend analysis only — paper execution stays unchanged."
+        subtitle="Built-in indicators, tools uploaded on the spot, and the connectors feeding stored data. Run a tool against the harvester's bars — paper execution stays unchanged."
       />
 
-      <Card className="mt-6 p-5">
-        <div className="flex items-center gap-2 text-[14px] font-semibold">
-          <Github className="size-4" />
-          Upload a tool from GitHub
-        </div>
-        <p className="mt-1 text-[12.5px] text-muted">
-          Paste a link to a single file. The backend fetches the raw file from GitHub and registers it in the toolbox.
-        </p>
-        <form
-          className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (ready) upload.mutate(url.trim())
-          }}
-        >
-          <Field
-            label="GitHub file URL"
-            className="flex-1"
-            hint="github.com/<owner>/<repo>/blob/<ref>/<path> or a raw.githubusercontent.com link"
-          >
-            <Input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://github.com/owner/repo/blob/main/tools/rsi.py"
-              spellCheck={false}
-            />
-          </Field>
-          <Button variant="primary" type="submit" loading={upload.isPending} disabled={!ready}>
-            <Github className="size-4" />
-            Upload tool
-          </Button>
-        </form>
-        {upload.error && <p className="mt-2 text-[12.5px] text-danger">{upload.error.message}</p>}
-      </Card>
+      <div className="mt-4 flex items-center gap-1.5" role="tablist" aria-label="Toolbox sections">
+        <TabButton active={tab === 'builtin'} onClick={() => setTab('builtin')}>
+          <Wrench className="mr-1 inline size-3.5" />
+          Built-in
+        </TabButton>
+        <TabButton active={tab === 'uploaded'} onClick={() => setTab('uploaded')}>
+          Uploaded
+          <span className="ml-1 text-[11px] opacity-70">{uploaded.length}</span>
+        </TabButton>
+        <TabButton active={tab === 'connectors'} onClick={() => setTab('connectors')}>
+          <Cable className="mr-1 inline size-3.5" />
+          Connectors
+          <span className="ml-1 text-[11px] opacity-70">{connectors.length}</span>
+        </TabButton>
+      </div>
 
-      <section className="mt-8">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-[14px] font-semibold">Uploaded tools</h2>
-          <span className="text-[12px] text-faint">{uploaded.length} registered</span>
-        </div>
-        {isLoading ? (
-          <Skeleton className="mt-3 h-24 rounded-card" />
-        ) : uploaded.length === 0 ? (
-          <EmptyState
-            icon={<Wrench />}
-            title="No uploaded tools yet"
-            description="Point the form above at a tool module on GitHub to register your first one."
-          />
-        ) : (
-          <>
-            <ul className="mt-3 divide-y divide-line rounded-card border border-line">
-              {uploaded.map((row: any) => (
-                <li key={row.key} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
-                  <Wrench className="size-3.5 shrink-0 text-faint" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{row.name}</span>
-                    <span className={row.invocable ? 'block truncate text-[11.5px] text-faint' : 'block text-[11.5px] text-danger'}>
-                      {row.invocable ? row.description : row.error}
-                    </span>
-                  </span>
-                  {row.invocable ? (
-                    <Button size="sm" loading={run.isPending && run.variables === row.key} onClick={() => run.mutate(row.key)}>
+      {tab === 'builtin' && (
+        <section className="mt-6">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-[14px] font-semibold">Built-in tools</h2>
+            <span className="text-[12px] text-faint">{builtin.length} shipped</span>
+          </div>
+          {isLoading ? (
+            <Skeleton className="mt-3 h-24 rounded-card" />
+          ) : (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {builtin.map((tool: any) => (
+                <div key={tool.key} className="flex flex-col rounded-card border border-line px-4 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-[13px] font-medium">{tool.name ?? tool.key}</p>
+                    <Badge tone="neutral">{tool.kind ?? 'indicator'}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[12px] text-faint">{tool.description ?? ''}</p>
+                  <div className="mt-3 flex items-center gap-1.5 border-t border-line pt-3">
+                    <Button size="sm" loading={run.isPending && run.variables === tool.key} onClick={() => run.mutate(tool.key)}>
                       <Play className="size-3.5" />
                       Run
                     </Button>
-                  ) : (
-                    <Badge tone="danger">not invocable</Badge>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {run.error && <p className="mt-2 text-[12.5px] text-danger">{run.error.message}</p>}
-            {ran && (
-              <div className="mt-3 rounded-card border border-line p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium">
-                    {ran.key} · {ran.result?.symbol ?? 'unknown symbol'} · {ran.result?.bars ?? 0} bars
-                  </span>
-                  <Button size="sm" variant="ghost" onClick={() => setRan(null)}>
-                    Clear
-                  </Button>
+                  </div>
                 </div>
-                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted">
-                  {JSON.stringify(ran.result?.result ?? ran.result, null, 2)}
-                </pre>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      <section className="mt-8">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-[14px] font-semibold">Built-in tools</h2>
-          <span className="text-[12px] text-faint">{builtin.length} shipped</span>
-        </div>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {builtin.map((tool: any) => (
-            <div key={tool.key} className="rounded-card border border-line px-4 py-3">
-              <p className="text-[13px] font-medium">{tool.name ?? tool.key}</p>
-              <p className="mt-0.5 text-[12px] text-faint">{tool.kind ?? tool.category ?? 'indicator'}</p>
+              ))}
             </div>
-          ))}
-        </div>
-      </section>
+          )}
+          {run.error && <p className="mt-2 text-[12.5px] text-danger">{run.error.message}</p>}
+          {runResult}
+        </section>
+      )}
+
+      {tab === 'uploaded' && (
+        <>
+          <Card className="mt-6 p-5">
+            <div className="flex items-center gap-2 text-[14px] font-semibold">
+              <Github className="size-4" />
+              Upload a tool from GitHub
+            </div>
+            <p className="mt-1 text-[12.5px] text-muted">
+              Paste a link to a single file. The backend fetches the raw file from GitHub and registers it in the toolbox.
+            </p>
+            <form
+              className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (ready) upload.mutate(url.trim())
+              }}
+            >
+              <Field
+                label="GitHub file URL"
+                className="flex-1"
+                hint="github.com/<owner>/<repo>/blob/<ref>/<path> or a raw.githubusercontent.com link"
+              >
+                <Input
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://github.com/owner/repo/blob/main/tools/rsi.py"
+                  spellCheck={false}
+                />
+              </Field>
+              <Button variant="primary" type="submit" loading={upload.isPending} disabled={!ready}>
+                <Github className="size-4" />
+                Upload tool
+              </Button>
+            </form>
+            {upload.error && <p className="mt-2 text-[12.5px] text-danger">{upload.error.message}</p>}
+          </Card>
+
+          <section className="mt-8">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-[14px] font-semibold">Registered tools</h2>
+              <span className="text-[12px] text-faint">{uploaded.length} registered</span>
+            </div>
+            {isLoading ? (
+              <Skeleton className="mt-3 h-24 rounded-card" />
+            ) : uploaded.length === 0 ? (
+              <EmptyState
+                icon={<Wrench />}
+                title="No uploaded tools yet"
+                description="Point the form above at a tool module on GitHub to register your first one."
+              />
+            ) : (
+              <>
+                <ul className="mt-3 divide-y divide-line rounded-card border border-line">
+                  {uploaded.map((row: any) => (
+                    <li key={row.key} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
+                      <Wrench className="size-3.5 shrink-0 text-faint" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{row.name}</span>
+                        <span className={row.invocable ? 'block truncate text-[11.5px] text-faint' : 'block text-[11.5px] text-danger'}>
+                          {row.invocable ? row.description : row.error}
+                        </span>
+                      </span>
+                      {row.invocable ? (
+                        <Button size="sm" loading={run.isPending && run.variables === row.key} onClick={() => run.mutate(row.key)}>
+                          <Play className="size-3.5" />
+                          Run
+                        </Button>
+                      ) : (
+                        <Badge tone="danger">not invocable</Badge>
+                      )}
+                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${row.name}`} onClick={() => setDeletingKey(row.key)}>
+                        <Trash2 />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                {run.error && <p className="mt-2 text-[12.5px] text-danger">{run.error.message}</p>}
+                {runResult}
+              </>
+            )}
+          </section>
+        </>
+      )}
+
+      {tab === 'connectors' && (
+        <section className="mt-6">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-[14px] font-semibold">Connectors</h2>
+            <span className="text-[12px] text-faint">fed by the harvester into the database</span>
+          </div>
+          {isLoading ? (
+            <Skeleton className="mt-3 h-24 rounded-card" />
+          ) : connectors.length === 0 ? (
+            <EmptyState
+              icon={<Cable />}
+              title="No connectors"
+              description="No connector specs are registered. Connectors uploaded in Settings appear here once their spec validates."
+            />
+          ) : (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {connectors.map((row: any) => (
+                <div key={row.name} className="flex flex-col rounded-card border border-line px-4 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-[13px] font-medium">{row.name}</p>
+                    <Badge tone="info">{row.type || 'connector'}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[12px] text-faint">{row.transport || ''}</p>
+                  <div className="mt-3 space-y-1.5 border-t border-line pt-3 text-[12.5px] text-muted">
+                    {row.evidence?.bars !== undefined && (
+                      <p>
+                        <span className="font-medium text-fg">{row.evidence.bars}</span> stored bars · {row.evidence.symbols} symbols
+                        {row.evidence.barsLatestAt ? ` · latest ${relativeTime(row.evidence.barsLatestAt)}` : ''}
+                      </p>
+                    )}
+                    {row.evidence?.pins !== undefined && (
+                      <p>
+                        <span className="font-medium text-fg">{row.evidence.pins}</span> news pins
+                        {row.evidence.pinsLatestAt ? ` · latest ${relativeTime(row.evidence.pinsLatestAt)}` : ''}
+                      </p>
+                    )}
+                    {row.evidence?.companies !== undefined && (
+                      <p>
+                        <span className="font-medium text-fg">{row.evidence.companies}</span> companies
+                        {row.evidence.companiesLatestAt ? ` · latest ${relativeTime(row.evidence.companiesLatestAt)}` : ''}
+                      </p>
+                    )}
+                    {(row.uploaded ?? []).map((up: any) => (
+                      <p key={up.id} className="text-[12px] text-faint">
+                        uploaded spec · {up.file} — route it from Settings → Connectors
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <ConfirmDialog
+        open={deletingRow !== null}
+        onClose={() => setDeletingKey(null)}
+        onConfirm={() => deletingKey && removeTool.mutate(deletingKey)}
+        loading={removeTool.isPending}
+        title="Remove this uploaded tool?"
+        description={`This deletes the uploaded module (${deletingRow?.name ?? deletingKey ?? ''}) and its database record. Built-in tools are shipped with the product and cannot be deleted this way.`}
+      />
     </div>
+  )
+}
+
+function TabButton({ active, children, onClick }: { active: boolean; children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={
+        active
+          ? 'flex h-8 items-center gap-1 rounded-[9px] bg-fg px-3 text-[12.5px] font-medium text-bg'
+          : 'flex h-8 items-center gap-1 rounded-[9px] border border-line bg-surface px-3 text-[12.5px] font-medium text-muted transition-colors hover:text-fg'
+      }
+    >
+      {children}
+    </button>
   )
 }
 

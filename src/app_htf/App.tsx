@@ -14,6 +14,7 @@ const BotDetail = lazy(() => import('./pages/BotDetail').then((m) => ({ default:
 const Bots = lazy(() => import('./pages/Bots').then((m) => ({ default: m.Bots })))
 const Connections = lazy(() => import('./pages/Connections').then((m) => ({ default: m.Connections })))
 const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })))
+const Market = lazy(() => import('./pages/Market').then((m) => ({ default: m.Market })))
 const Portfolio = lazy(() => import('./pages/Portfolio').then((m) => ({ default: m.Portfolio })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const SignIn = lazy(() => import('./pages/SignIn').then((m) => ({ default: m.SignIn })))
@@ -103,6 +104,7 @@ function Gate() {
           <Route path="backtests" element={<BacktestsRedirect />} />
           <Route path="board" element={<Navigate to="/bots?tab=board" replace />} />
           <Route path="strategies" element={<Strategies />} />
+          <Route path="market" element={<Market />} />
           <Route path="toolbox" element={<Toolbox />} />
           <Route path="training" element={<Training />} />
           <Route path="connections" element={<Connections />} />

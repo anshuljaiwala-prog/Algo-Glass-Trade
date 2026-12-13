@@ -1,9 +1,9 @@
 // @ts-nocheck
-import { Bot, Check, GraduationCap, LayoutGrid, Menu as MenuIcon, Moon, Plug, Search, Settings, Sun, Wallet, Wrench, X } from 'lucide-react'
+import { Bot, Check, Globe2, GraduationCap, LayoutGrid, Menu as MenuIcon, Moon, Plug, Settings, Sun, Wallet, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 
-import { useEnvironment, useMe } from '../lib/api'
+import { useEnvironment, useMarket, useMe } from '../lib/api'
 import { cx } from '../lib/cx'
 import { CURRENCIES, setCurrency, setTheme, useCurrency, useTheme } from '../lib/prefs'
 import { CommandPalette } from './CommandPalette'
@@ -12,6 +12,7 @@ import { Avatar, Button, Dialog } from './ui'
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutGrid, end: true },
   { to: '/bots', label: 'Bots', icon: Bot },
+  { to: '/market', label: 'Market', icon: Globe2 },
   { to: '/toolbox', label: 'Toolbox', icon: Wrench },
   { to: '/training', label: 'Training', icon: GraduationCap },
   { to: '/portfolio', label: 'Portfolio', icon: Wallet },
@@ -37,6 +38,7 @@ export function Shell() {
     return () => document.removeEventListener('keydown', onKey)
   }, [mobileOpen])
 
+  // Ctrl/Cmd+K stays as the keyboard way into the command palette.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -47,8 +49,6 @@ export function Shell() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-
-  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   const sidebar = (
     <div className="flex h-full flex-col px-3 py-3">
@@ -69,15 +69,7 @@ export function Shell() {
         </span>
       </div>
 
-      <button
-        type="button"
-        onClick={() => setPaletteOpen(true)}
-        className="mt-3 flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-2.5 text-[13px] text-muted shadow-[0_1px_1px_rgb(20_20_24/0.04)] transition-colors hover:bg-surface-2"
-      >
-        <Search className="size-4" />
-        <span className="flex-1 text-left">Search</span>
-        <kbd className="rounded-[6px] border border-line bg-bg px-1.5 py-0.5 font-sans text-[11px] text-faint">{isMac ? '⌘' : 'Ctrl'} K</kbd>
-      </button>
+      <TickerTape />
 
       <nav className="mt-4 flex flex-col gap-0.5">
         {links.map(({ to, label, icon: Icon, end }) => (
@@ -180,9 +172,7 @@ export function Shell() {
           <MenuIcon className="size-5" />
         </button>
         <span className="text-[14px] font-semibold">HTF</span>
-        <button type="button" aria-label="Search" onClick={() => setPaletteOpen(true)} className="grid size-9 place-items-center rounded-control">
-          <Search className="size-5" />
-        </button>
+        <span className="size-9" />
       </div>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden" onClick={() => setMobileOpen(false)}>
@@ -214,6 +204,44 @@ export function Shell() {
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <HarvesterAlert />
+    </div>
+  )
+}
+
+/** Rolling price tape directly under the HTF sign. It reads the same stored
+ * bars as the Market page, so a symbol without a bar is left out instead of
+ * showing an invented quote. */
+function TickerTape() {
+  const { data } = useMarket()
+  const rows = ((data?.markets ?? []) as any[]).filter(
+    (row) => row.price !== null && row.price !== undefined,
+  )
+  if (rows.length === 0) {
+    return <p className="mt-3 px-2 text-[11.5px] text-faint">No stored prices yet.</p>
+  }
+  // Two copies: the -50% translate in .ticker-roll lands on the same row.
+  const tape = [...rows, ...rows]
+  return (
+    <div
+      className="ticker-tape mt-3 h-[124px] overflow-hidden rounded-control border border-line bg-bg"
+      role="region"
+      aria-label="Rolling price tape"
+    >
+      <ul className="ticker-roll">
+        {tape.map((row, index) => {
+          const flat = row.changePct === null || row.changePct === undefined
+          const up = Number(row.changePct) > 0
+          return (
+            <li key={`${row.symbol}-${index}`} className="flex items-center justify-between gap-2 px-2.5 py-[5px] text-[11.5px]">
+              <span className="font-semibold">{row.symbol}</span>
+              <span className="tabular-nums text-muted">{Number(row.price).toFixed(2)}</span>
+              <span className={cx('tabular-nums font-medium', flat ? 'text-faint' : up ? 'text-success' : 'text-danger')}>
+                {flat ? '—' : `${up ? '+' : ''}${Number(row.changePct).toFixed(2)}%`}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

@@ -637,6 +637,126 @@ async def paper_book() -> Dict[str, Any]:
     }
 
 
+@app.get("/api/market")
+async def market() -> Dict[str, Any]:
+    """Market page payload: stored bars, companies/news, and open paper Banker trades.
+
+    No external feed and no invented values. A symbol with no stored bar has
+    price/change = None. "Trending" is stored activity only (bars + pins).
+    """
+    app_state = _state()
+    cfg = app_state["harvester"]
+    tf = str(cfg.get("timeframe") or "1m")
+    try:
+        company_rows = db.query(
+            "SELECT ticker, name, sector FROM companies ORDER BY ticker ASC")
+        companies = {str(r["ticker"]): dict(r) for r in company_rows}
+    except Exception:
+        companies = {}
+    try:
+        pin_rows = db.query(
+            "SELECT ticker, COUNT(*) AS pins, MAX(pinned_at) AS latest FROM news_pins GROUP BY ticker")
+        pins_by = {str(r["ticker"]): {"pins": int(r["pins"] or 0),
+                                      "latest": str(r["latest"]) if r["latest"] else None}
+                   for r in pin_rows}
+    except Exception:
+        pins_by = {}
+    try:
+        bar_rows = db.query(
+            "SELECT symbol, COUNT(*) AS bars, MAX(t) AS latest FROM bars GROUP BY symbol")
+        bars_by = {str(r["symbol"]): {"bars": int(r["bars"] or 0), "latest": r["latest"]}
+                   for r in bar_rows}
+    except Exception:
+        bars_by = {}
+
+    watch_symbols = set()
+    for symbol in cfg.get("symbols") or []:
+        if symbol:
+            watch_symbols.add(str(symbol))
+    for bot in app_state.get("bots") or []:
+        for symbol in bot.get("symbols") or []:
+            if symbol:
+                watch_symbols.add(str(symbol))
+    watch_symbols.update(companies)
+    # "MARKET" labels market-wide news; it is not a stock.
+    watch_symbols.update(symbol for symbol in pins_by if symbol not in ("", "MARKET"))
+    watch_symbols.update(bars_by)
+
+    # Watchlist = current open paper positions with their bot book. Bot list
+    # position rows are not exposed by /api/portfolio, so aggregate Banker.
+    open_trades = list((app_state.get("banker") or {}).get("open", {}).values())
+    holdings: Dict[str, Dict[str, Any]] = {}
+    for trade in open_trades:
+        symbol = str(trade.get("ticker") or "")
+        if not symbol:
+            continue
+        signed = int(trade.get("shares") or 0)
+        if str(trade.get("action") or "").upper() == "SELL":
+            signed = -signed
+        row = holdings.setdefault(symbol, {"symbol": symbol, "qty": 0,
+                                           "entryPrices": [], "actions": [], "trades": 0})
+        row["qty"] += signed
+        row["entryPrices"].append(float(trade.get("entry_price") or 0))
+        row["actions"].append(str(trade.get("action") or ""))
+        row["trades"] += 1
+        watch_symbols.add(symbol)
+
+    markets: List[Dict[str, Any]] = []
+    for symbol in sorted(watch_symbols):
+        series = _bars(symbol, tf)
+        prices = [float(b["c"]) for b in series if b.get("c") is not None]
+        price = prices[-1] if prices else None
+        change = None
+        if len(prices) >= 2 and prices[-2]:
+            change = round((prices[-1] - prices[-2]) / prices[-2] * 100, 4)
+        hold = holdings.get(symbol)
+        avg_entry = None
+        if hold and hold["entryPrices"]:
+            avg_entry = round(sum(hold["entryPrices"]) / len(hold["entryPrices"]), 4)
+        pin_info = pins_by.get(symbol, {"pins": 0, "latest": None})
+        bar_info = bars_by.get(symbol, {"bars": len(series), "latest": series[-1]["t"] if series else None})
+        company = companies.get(symbol, {})
+        markets.append({
+            "symbol": symbol,
+            "name": str(company.get("name") or symbol),
+            "sector": str(company.get("sector") or ""),
+            "price": price,
+            "changePct": change,
+            # Last closes for the UI sparkline. Stored bars only, so the shape
+            # is as real as the price above it.
+            "spark": [round(p, 4) for p in prices[-40:]],
+            "bars": int(bar_info.get("bars", len(series))),
+            "barsLatestAt": bar_info.get("latest"),
+            "pins": int(pin_info.get("pins", 0)),
+            "pinsLatestAt": pin_info.get("latest"),
+            "activity": int(bar_info.get("bars", len(series))) + int(pin_info.get("pins", 0)),
+            "heldQty": hold["qty"] if hold else 0,
+            "heldTrades": hold["trades"] if hold else 0,
+            "avgEntry": avg_entry,
+            "actions": hold["actions"] if hold else [],
+        })
+
+    watchlist = [m for m in markets if m["heldTrades"] > 0]
+    watchlist.sort(key=lambda m: m["symbol"])
+    trending = sorted(markets, key=lambda m: (-m["activity"], m["symbol"]))[:10]
+    trending = [m for m in trending if m["activity"] > 0]
+    return {
+        "generatedAt": now_ms(),
+        "timeframe": tf,
+        "summary": {
+            "symbols": len(markets),
+            "withBars": sum(1 for m in markets if m["bars"] > 0),
+            "heldSymbols": len(watchlist),
+            "openTrades": len(open_trades),
+            "totalBars": sum(m["bars"] for m in markets),
+            "totalPins": sum(m["pins"] for m in markets),
+        },
+        "watchlist": watchlist,
+        "trending": trending,
+        "markets": markets,
+    }
+
+
 @app.get("/api/portfolio")
 async def portfolio() -> Dict[str, Any]:
     bots = _bots()
@@ -706,6 +826,54 @@ async def delete_plan(pid: str) -> Dict[str, Any]:
     return {"ok": True}
 
 
+def _toolbox_connectors() -> List[Dict[str, Any]]:
+    """Connectors projected from live harvester specs and stored DB evidence."""
+    rows = environment.harvester.connectors()
+    connectors: List[Dict[str, Any]] = []
+    try:
+        bar_row = db.query("SELECT COUNT(*) AS bars, COUNT(DISTINCT symbol) AS symbols, MAX(t) AS latest FROM bars")[0]
+        pin_row = db.query("SELECT COUNT(*) AS pins, MAX(pinned_at) AS latest FROM news_pins")[0]
+        company_row = db.query("SELECT COUNT(*) AS companies, MAX(last_updated) AS latest FROM companies")[0]
+        extension_rows = db.query(
+            "SELECT id, name, meta FROM extensions WHERE kind = 'connector' ORDER BY name")
+    except Exception:
+        bar_row = {"bars": 0, "symbols": 0, "latest": None}
+        pin_row = {"pins": 0, "latest": None}
+        company_row = {"companies": 0, "latest": None}
+        extension_rows = []
+    uploaded_connectors: List[Dict[str, Any]] = []
+    for row in extension_rows:
+        try:
+            meta = json.loads(row["meta"] or "{}")
+        except Exception:
+            meta = {}
+        uploaded_connectors.append({
+            "id": row["id"], "name": row["name"], "file": os.path.basename(str(meta.get("path") or row["name"])),
+            "connectionId": meta.get("connectionId"),
+        })
+    for row in rows:
+        name = row.get("name", "")
+        ctype = row.get("type", "")
+        if ctype == "market_data":
+            evidence = {"bars": int(bar_row["bars"] or 0), "symbols": int(bar_row["symbols"] or 0),
+                        "barsLatestAt": bar_row["latest"], "source": "harvester"}
+            uploaded: List[Dict[str, Any]] = []
+        elif ctype == "news":
+            evidence = {"pins": int(pin_row["pins"] or 0), "pinsLatestAt": pin_row["latest"]}
+            uploaded = []
+        elif ctype == "company":
+            evidence = {"companies": int(company_row["companies"] or 0), "companiesLatestAt": company_row["latest"]}
+            uploaded = uploaded_connectors
+        else:
+            evidence = {}
+            uploaded = []
+        connectors.append({
+            "name": name, "type": ctype, "transport": row.get("transport", ""),
+            "evidence": evidence, "uploaded": uploaded,
+        })
+    return connectors
+
+
 @app.get("/api/toolbox")
 async def toolbox() -> Dict[str, Any]:
     app_state = _state()
@@ -713,7 +881,7 @@ async def toolbox() -> Dict[str, Any]:
     uploaded = uploaded_tools.catalog()
     return {"items": _plans(app_state), "bookCoverage": len(book),
             "tools": tools.default_toolbox(), "uploaded": uploaded,
-            "strategies": list(tools.STRATEGIES.keys())}
+            "strategies": list(tools.STRATEGIES.keys()), "connectors": _toolbox_connectors()}
 
 
 @app.post("/api/tools/{key}/invoke")
@@ -732,10 +900,27 @@ async def invoke_tool(key: str, payload: Dict[str, Any] = Body(default={})) -> A
         "params": payload.get("params") or {},
     }
     try:
-        result = uploaded_tools.invoke(key, context)
-    except uploaded_tools.ToolError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
+        result = tools.invoke_builtin(key, context)
+    except uploaded_tools.ToolError:
+        try:
+            result = uploaded_tools.invoke(key, context)
+        except uploaded_tools.ToolError as exc:
+            message = str(exc)
+            if message.startswith("unknown tool ") and key == message[len("unknown tool "):]:
+                return JSONResponse({"error": message}, status_code=404)
+            return JSONResponse({"error": message}, status_code=400)
     return {"key": key, "symbol": symbol, "bars": len(series), "result": result}
+
+
+@app.delete("/api/tools/{key}")
+async def delete_tool(key: str) -> Dict[str, Any]:
+    """Remove an uploaded tool: its module file and its extensions row."""
+    try:
+        filename = uploaded_tools.remove(key)
+    except uploaded_tools.ToolError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    db.execute("DELETE FROM extensions WHERE id = ?", (f"tool:{filename}",))
+    return {"ok": True, "removed": filename}
 
 
 @app.get("/api/book")

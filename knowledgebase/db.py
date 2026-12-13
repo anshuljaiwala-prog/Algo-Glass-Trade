@@ -56,9 +56,15 @@ def _init(conn: sqlite3.Connection) -> None:
             authenticity_score REAL DEFAULT 0.5,
             sentiment_score REAL DEFAULT 0.0,
             pinned_at TEXT,
-            content_hash TEXT UNIQUE
+            content_hash TEXT UNIQUE,
+            topic TEXT DEFAULT 'financial'
         )"""
     )
+    # Older databases predate the topic tag; add it in place.
+    try:
+        c.execute("ALTER TABLE news_pins ADD COLUMN topic TEXT DEFAULT 'financial'")
+    except sqlite3.OperationalError:
+        pass
     c.execute(
         """CREATE TABLE IF NOT EXISTS market_telemetry (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -99,13 +99,44 @@ def rules_signal(rules: Dict[str, Any], bars: List[Dict[str, Any]], i: int) -> D
     }
 
 
+# --- Built-in tools --------------------------------------------------------
+# Each entry carries a `run` adapter so the catalogue is the dispatch table.
+# Adapters accept the shared invoke context (closes/bars/params).
+BUILTINS: List[Dict[str, Any]] = [
+    {"key": "rsi", "name": "RSI", "kind": "indicator", "description": "14-period Relative Strength Index",
+     "run": lambda ctx: rsi(ctx["closes"], int(ctx["params"].get("period") or 14))},
+    {"key": "macd", "name": "MACD", "kind": "indicator", "description": "Trend confirmation via MACD histogram",
+     "run": lambda ctx: macd(ctx["closes"])},
+    {"key": "momentum", "name": "Momentum", "kind": "indicator", "description": "N-bar momentum in percent",
+     "run": lambda ctx: momentum_pct(ctx["closes"], int(ctx["params"].get("window") or 5))},
+    {"key": "anomaly", "name": "Anomaly Detector", "kind": "detector", "description": "Z-score / volume / volatility anomalies",
+     "run": lambda ctx: detect_anomaly(ctx["bars"])},
+    {"key": "predict", "name": "Move Predictor", "kind": "predictor", "description": "Forward move probability",
+     "run": lambda ctx: predict_next_move(ctx["bars"], float(ctx["params"].get("sentiment") or 0), float(ctx["params"].get("ownershipBias") or 0))},
+]
+
+
+def _builtin(key: str) -> Optional[Dict[str, Any]]:
+    return next((t for t in BUILTINS if t["key"] == key), None)
+
+
+def invoke_builtin(key: str, context: Dict[str, Any]) -> Any:
+    """Run the built-in tool named `key` against `context`."""
+    tool = _builtin(key)
+    if tool is None:
+        raise uploaded_tools.ToolError(f"unknown tool {key}")
+    return tool["run"](context)
+
+
 def default_toolbox() -> List[Dict[str, Any]]:
     """Built-in tools plus every uploaded module the toolbox can invoke."""
     return [
-        {"key": "rsi", "name": "RSI", "description": "14-period Relative Strength Index", "source": "builtin"},
-        {"key": "macd", "name": "MACD", "description": "Trend confirmation via MACD histogram", "source": "builtin"},
-        {"key": "momentum", "name": "Momentum", "description": "N-bar momentum in percent", "source": "builtin"},
-        {"key": "anomaly", "name": "Anomaly Detector", "description": "Z-score / volume / volatility anomalies", "source": "builtin"},
-        {"key": "predict", "name": "Move Predictor", "description": "Forward move probability", "source": "builtin"},
+        *[
+            {
+                "key": t["key"], "name": t["name"], "kind": t["kind"],
+                "description": t["description"], "source": "builtin", "invocable": True,
+            }
+            for t in BUILTINS
+        ],
         *uploaded_tools.catalog(),
     ]

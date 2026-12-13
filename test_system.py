@@ -28,6 +28,7 @@ from hangar import engine  # noqa: E402
 from hangar import inference_engine as inference  # noqa: E402
 from knowledgebase import librarian  # noqa: E402
 from harvester import screener  # noqa: E402
+from harvester.apis import alpaca_stream  # noqa: E402
 from hangar.toolbox import toolbox as tools  # noqa: E402
 from hangar.toolbox.tools import uploaded as uploaded_tools  # noqa: E402
 from web.shell_manager import ShellManager  # noqa: E402
@@ -780,6 +781,66 @@ class UploadedToolTests(unittest.TestCase):
             uploaded_tools.invoke("../escape", {}, self.dir)
 
 
+class DeleteUploadedToolTests(unittest.TestCase):
+    """Built-in dispatch and deleting an uploaded tool end-to-end."""
+
+    def setUp(self):
+        from web import server as web_server
+
+        self.web_server = web_server
+        self.client = TestClient(web_server.app)
+        self.dir = uploaded_tools.upload_dir()
+        os.makedirs(self.dir, exist_ok=True)
+        self.path = os.path.join(self.dir, "test_delete_tool.py")
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("def run(context):\n    return {'ok': True}\n")
+        # Seed the extensions row the same way _register_upload does.
+        db.execute(
+            "INSERT INTO extensions (id, kind, name, meta, active) VALUES (?,?,?,?,1) "
+            "ON CONFLICT(id) DO UPDATE SET meta=excluded.meta, active=1",
+            ("tool:test_delete_tool.py", "tool", "test_delete_tool.py", "{}"),
+        )
+
+    def tearDown(self):
+        uploaded_tools._CACHE.pop(self.path, None)
+        if os.path.exists(self.path):
+            os.remove(self.path)
+        db.execute("DELETE FROM extensions WHERE id = ?", ("tool:test_delete_tool.py",))
+
+    def test_delete_removes_file_row_and_listing(self):
+        listing = self.client.get("/api/toolbox").json()
+        self.assertIn("upload:test_delete_tool", [row["key"] for row in listing["uploaded"]])
+        self.assertTrue(bool(db.query("SELECT id FROM extensions WHERE id = 'tool:test_delete_tool.py'")))
+
+        deleted = self.client.delete("/api/tools/upload:test_delete_tool")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json()["removed"], "test_delete_tool.py")
+        self.assertFalse(os.path.exists(self.path))
+        self.assertFalse(bool(db.query("SELECT id FROM extensions WHERE id = 'tool:test_delete_tool.py'")))
+        after = self.client.get("/api/toolbox").json()
+        self.assertNotIn("upload:test_delete_tool", [row["key"] for row in after["uploaded"]])
+
+        repeat = self.client.delete("/api/tools/upload:test_delete_tool")
+        self.assertEqual(repeat.status_code, 404)
+        builtin = self.client.delete("/api/tools/rsi")
+        self.assertEqual(builtin.status_code, 404)
+
+    def test_builtin_dispatch_runs_and_unknown_raises(self):
+        closes = [100.0 + i for i in range(30)]
+        value = tools.invoke_builtin("rsi", {"closes": closes, "params": {}})
+        self.assertIsInstance(value, (int, float))
+        with self.assertRaises(uploaded_tools.ToolError):
+            tools.invoke_builtin("nope", {"closes": closes, "params": {}})
+
+    def test_toolbox_lists_connectors_with_evidence(self):
+        listing = self.client.get("/api/toolbox").json()
+        self.assertIn("connectors", listing)
+        self.assertEqual(len(listing["connectors"]), 3)
+        market = listing["connectors"][0]
+        self.assertIn("bars", market["evidence"])
+        self.assertIn("uploaded", market)
+
+
 class ExtensionApiTests(unittest.TestCase):
     def setUp(self):
         from web import server as web_server
@@ -849,6 +910,160 @@ class ExtensionApiTests(unittest.TestCase):
         self.assertIn("experience", detail["bot"])
         self.assertIn("calibratedPct", detail["bot"]["riskCalibration"])
         self.assertIn("agents", detail)
+
+
+class MarketPageTests(unittest.TestCase):
+    """Market rows must equal the stored bars, pins and open paper Banker trades."""
+
+    def setUp(self):
+        from web import server as web_server
+
+        self.client = TestClient(web_server.app)
+        self._saved_state = state.load()
+        db.execute("DELETE FROM bars")
+        db.execute("DELETE FROM news_pins")
+        db.execute("DELETE FROM companies")
+        db.execute(
+            "INSERT INTO companies (ticker, name, sector) VALUES ('AAPL', 'Apple Inc.', 'Technology')")
+        db.save_bars(
+            [
+                {"symbol": "AAPL", "tf": "1m", "t": 1_700_000_000_000 + i * 60_000,
+                 "o": close, "h": close, "l": close, "c": close, "v": 10, "source": "test"}
+                for i, close in enumerate([100.0, 101.0, 103.0])
+            ]
+            + [
+                {"symbol": "MSFT", "tf": "1m", "t": 1_700_000_000_000 + i * 60_000,
+                 "o": close, "h": close, "l": close, "c": close, "v": 10, "source": "test"}
+                for i, close in enumerate([200.0, 198.0])
+            ]
+        )
+        db.execute(
+            "INSERT INTO news_pins (id, ticker, title, pinned_at) VALUES (?,?,?,?)",
+            ("pin-market-1", "AAPL", "Apple test pin", "2026-12-13T00:00:00Z"),
+        )
+        app_state = state.load()
+        app_state["harvester"]["symbols"] = ["AAPL", "MSFT", "NVDA"]
+        app_state["harvester"]["timeframe"] = "1m"
+        app_state["bots"] = []
+        app_state["banker"] = {
+            "capital": 100000.0,
+            "open": {"trade-1": {"ticker": "AAPL", "action": "BUY", "shares": 10, "entry_price": 99.5}},
+            "history": [],
+        }
+        state.save(app_state)
+
+    def tearDown(self):
+        db.execute("DELETE FROM bars")
+        db.execute("DELETE FROM news_pins")
+        db.execute("DELETE FROM companies")
+        state.save(self._saved_state)
+
+    def test_watchlist_trending_and_known_rows_match_seeded_data(self):
+        payload = self.client.get("/api/market").json()
+        self.assertEqual(payload["timeframe"], "1m")
+        self.assertEqual(payload["summary"], {
+            "symbols": 3, "withBars": 2, "heldSymbols": 1, "openTrades": 1,
+            "totalBars": 5, "totalPins": 1,
+        })
+        self.assertEqual(payload["watchlist"], [{
+            "symbol": "AAPL", "name": "Apple Inc.", "sector": "Technology",
+            "price": 103.0, "changePct": 1.9802,
+            "spark": [100.0, 101.0, 103.0], "bars": 3,
+            "barsLatestAt": 1_700_000_120_000, "pins": 1,
+            "pinsLatestAt": "2026-12-13T00:00:00Z", "activity": 4,
+            "heldQty": 10, "heldTrades": 1, "avgEntry": 99.5, "actions": ["BUY"],
+        }])
+        self.assertEqual(
+            [(row["symbol"], row["activity"], row["bars"], row["pins"]) for row in payload["trending"]],
+            [("AAPL", 4, 3, 1), ("MSFT", 2, 2, 0)],
+        )
+        self.assertEqual([row["symbol"] for row in payload["markets"]], ["AAPL", "MSFT", "NVDA"])
+        rows = {row["symbol"]: row for row in payload["markets"]}
+        self.assertEqual((rows["MSFT"]["price"], rows["MSFT"]["changePct"]), (198.0, -1.0))
+        self.assertEqual(
+            (rows["MSFT"]["heldQty"], rows["MSFT"]["heldTrades"], rows["MSFT"]["avgEntry"]),
+            (0, 0, None),
+        )
+        self.assertEqual(
+            (rows["NVDA"]["price"], rows["NVDA"]["changePct"], rows["NVDA"]["bars"],
+             rows["NVDA"]["activity"], rows["NVDA"]["name"]),
+            (None, None, 0, 0, "NVDA"),
+        )
+
+
+class NewsStreamTests(unittest.TestCase):
+    """Alpaca WebSocket mapping and topic-tagged news import."""
+
+    def test_topic_tagging_uses_text_and_symbols(self):
+        self.assertEqual(alpaca_stream.topic_for("Inflation cools in June"), "economic")
+        self.assertEqual(alpaca_stream.topic_for("Apple beats estimates", "", True), "commercial")
+        self.assertEqual(alpaca_stream.topic_for("Markets close mixed"), "financial")
+        self.assertEqual(alpaca_stream.topic_for("US CPI rises", "stock rally", True), "economic")
+
+    def test_stream_messages_map_to_bars_and_news(self):
+        bar = alpaca_stream.bar_from_stream({
+            "T": "b", "S": "AAPL", "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 10,
+            "t": "2026-12-13T15:00:00Z",
+        }, "1m")
+        self.assertEqual((bar["symbol"], bar["tf"], bar["c"], bar["source"]),
+                         ("AAPL", "1m", 1.5, "alpaca_ws"))
+        self.assertGreater(bar["t"], 0)
+
+        item = alpaca_stream.news_from_stream({
+            "T": "n", "id": 7, "headline": "Apple raises guidance", "summary": "Strong demand",
+            "url": "https://example.test/a", "source": "fiscal.ai",
+            "created_at": "2026-12-13T15:00:00Z", "symbols": ["aapl"],
+        })
+        self.assertEqual((item["ticker"], item["topic"]), ("AAPL", "commercial"))
+        self.assertGreater(item["timestamp"], 0)
+
+        macro = alpaca_stream.news_from_stream({
+            "T": "n", "id": 8, "headline": "US CPI rises", "content": "Inflation up",
+            "symbols": [],
+        })
+        self.assertEqual((macro["ticker"], macro["topic"]), ("MARKET", "economic"))
+        self.assertIsNone(alpaca_stream.news_from_stream({"T": "n", "headline": ""}))
+
+    def test_stream_symbols_follow_the_alpaca_plan(self):
+        allowed, error = alpaca_stream.plan_symbols([f"S{i}" for i in range(31)], "iex")
+        self.assertEqual(len(allowed), 30)
+        self.assertEqual(allowed[-1], "S29")
+        self.assertIn("30 symbols", error)
+        self.assertEqual(alpaca_stream.plan_symbols(["AAPL"], "iex"), (["AAPL"], None))
+        wide = [f"S{i}" for i in range(50)]
+        self.assertEqual(alpaca_stream.plan_symbols(wide, "sip"), (wide, None))
+
+    def test_connectors_report_websocket_transports(self):
+        from environment.environment import Environment
+
+        rows = {row["type"]: row for row in Environment(load_plugins=False).harvester.connectors()}
+        self.assertEqual(rows["market_data"]["transport"], "WebSocket")
+        self.assertEqual(rows["news"]["transport"], "WebSocket")
+        self.assertEqual(rows["company"]["transport"], "REST")
+
+    def test_stream_news_stores_a_pin_with_its_topic(self):
+        from environment.environment import Environment
+
+        env = Environment(load_plugins=False)
+        saved = state.load()
+        db.execute("DELETE FROM news_pins")
+        try:
+            app_state = state.load()
+            app_state["harvester"]["screener"] = {"minConfidence": 0.0, "dedupThreshold": 1.0}
+            state.save(app_state)
+            item = alpaca_stream.news_from_stream({
+                "T": "n", "id": 99, "headline": "US CPI rises again",
+                "content": "Inflation data", "symbols": [], "source": "alpaca",
+                "created_at": "2026-12-13T15:00:00Z",
+            })
+            pinned = asyncio.run(env.harvester.ingest_news(state.load()["harvester"], [item]))
+            self.assertEqual(pinned, 1)
+            rows = db.query("SELECT ticker, topic FROM news_pins")
+            self.assertEqual([(r["ticker"], r["topic"]) for r in rows], [("MARKET", "economic")])
+            self.assertEqual(db.query("SELECT topic FROM news_pins")[0]["topic"], "economic")
+        finally:
+            db.execute("DELETE FROM news_pins")
+            state.save(saved)
 
 
 if __name__ == "__main__":

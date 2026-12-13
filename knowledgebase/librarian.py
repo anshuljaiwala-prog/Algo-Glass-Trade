@@ -113,6 +113,7 @@ class Librarian:
         url: str = "",
         impact_level: str = "MEDIUM",
         confidence: float = 0.8,
+        topic: str = "financial",
     ) -> Optional[str]:
         content_hash = self.hash_payload(f"{title}_{content}_{url}")
         rows = db.query("SELECT id, authenticity_score FROM news_pins WHERE content_hash = ?", (content_hash,))
@@ -122,9 +123,9 @@ class Librarian:
             if float(authenticity_score) > float(existing["authenticity_score"] or 0):
                 db.execute(
                     "UPDATE news_pins SET title=?, content=?, source=?, authenticity_score=?, "
-                    "sentiment_score=?, pinned_at=?, impact_level=?, confidence=? WHERE id=?",
+                    "sentiment_score=?, pinned_at=?, impact_level=?, confidence=?, topic=? WHERE id=?",
                     (title, content, source, float(authenticity_score), float(sentiment_score), now,
-                     impact_level, float(confidence), existing["id"]),
+                     impact_level, float(confidence), topic, existing["id"]),
                 )
                 await self._publish("news:pinned", {"id": existing["id"], "ticker": ticker, "title": title, "sentiment_score": sentiment_score, "authenticity_score": authenticity_score})
                 return str(existing["id"])
@@ -132,9 +133,10 @@ class Librarian:
         pin_id = f"pin_{content_hash[:12]}"
         db.execute(
             "INSERT INTO news_pins (id, ticker, title, content, url, source, impact_level, confidence, "
-            "authenticity_score, sentiment_score, pinned_at, content_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "authenticity_score, sentiment_score, pinned_at, content_hash, topic) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (pin_id, ticker, title, content, url, source, impact_level, float(confidence),
-             float(authenticity_score), float(sentiment_score), now, content_hash),
+             float(authenticity_score), float(sentiment_score), now, content_hash, topic),
         )
         await self._publish("news:pinned", {"id": pin_id, "ticker": ticker, "title": title, "sentiment_score": sentiment_score, "authenticity_score": authenticity_score})
         return pin_id
@@ -167,6 +169,7 @@ class Librarian:
             "confidence": float(item.get("confidence") or 0.8),
             "authenticity": float(item.get("authenticity_score") or 0.5),
             "url": item.get("url") or "",
+            "topic": item.get("topic") or "financial",
         }
 
     def record_telemetry(self, ticker: str, price: float, volume: float = 0.0, high: float = 0.0, low: float = 0.0, change_pct: float = 0.0, authenticity_score: float = 0.9) -> None:
